@@ -1,5 +1,3 @@
-from base64 import b64encode
-
 import httpx
 import pytest
 from fastapi.testclient import TestClient
@@ -79,7 +77,6 @@ def test_public_github_snapshot_and_pull_requests(tmp_path, monkeypatch):
             {"path": ".env.json", "size": 40, "type": "blob", "mode": "100644", "sha": "ignored"},
             {"path": "link.py", "size": 10, "type": "blob", "mode": "120000", "sha": "ignored"},
         ]},
-        f"{repo}/git/blobs/code": {"encoding": "base64", "content": b64encode(b"def greet():\n    return 'hello'\n").decode()},
         f"{repo}/pulls": [{"number": 3, "title": "Greeting update", "user": {"login": "developer"}}],
         f"{repo}/pulls/3": {"title": "Greeting update", "head": {"sha": "head"}, "base": {"sha": "base"}, "changed_files": 2},
         f"{repo}/pulls/3/files": [{"filename": "main.js", "patch": "@@ -2,0 +3 @@\n+debugger;"},
@@ -88,13 +85,20 @@ def test_public_github_snapshot_and_pull_requests(tmp_path, monkeypatch):
 
     def serve(request):
         assert request.method == "GET"
+        if request.url.host == "raw.githubusercontent.com":
+            assert request.url.path == f"/acme/lens/{sha}/src/hello world.py"
+            assert request.url.raw_path.endswith(b"hello%20world.py")
+            assert "Authorization" not in request.headers
+            return httpx.Response(200, content=b"def greet():\n    return 'hello'\n")
+        assert request.headers["Authorization"] == "Bearer test-token"
         if request.url.path.endswith("/git/trees/tree"):
             assert request.url.params["recursive"] == "1"
         assert request.url.path in paths
         return httpx.Response(200, json=paths[request.url.path])
 
     def session():
-        return httpx.Client(base_url="https://api.github.com", transport=httpx.MockTransport(serve))
+        return httpx.Client(base_url="https://api.github.com", transport=httpx.MockTransport(serve),
+                            headers={"Authorization": "Bearer test-token"})
 
     with TestClient(create_app(data_dir=tmp_path, mongo_url="", github_session=session)) as client:
         connected = client.post("/api/repositories", json={"repository": "https://github.com/acme/lens.git"})

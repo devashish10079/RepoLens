@@ -22,11 +22,17 @@ const base = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
 
 export async function request<T>(path: string, options: { post?: boolean; body?: object; signal?: AbortSignal } = {}): Promise<T> {
   const { post, body, signal } = options
-  const response = await fetch(`${base}/api${path}`, {
-    method: post ? 'POST' : 'GET', signal,
-    headers: body ? { 'Content-Type': 'application/json' } : undefined,
-    body: body ? JSON.stringify(body) : undefined,
-  })
+  let response: Response
+  try {
+    response = await fetch(`${base}/api${path}`, {
+      method: post ? 'POST' : 'GET', signal,
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    })
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error
+    throw new Error('RepoLens could not reach its API. Check that the preview or local server is running and try again.')
+  }
   const value = await response.json().catch(() => null)
   if (!response.ok) {
     const message = typeof value?.detail === 'string' ? value.detail : `Request failed (HTTP ${response.status}).`

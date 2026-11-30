@@ -77,7 +77,7 @@ flowchart LR
     Pipeline --> Model["Optional OpenAI"]
 ```
 
-1. The backend reads the default branch commit and Git tree through GitHub REST. It downloads eligible UTF-8 blobs as data.
+1. The backend reads the default branch commit and Git tree through GitHub REST. It downloads eligible UTF-8 files from GitHub’s raw content host at that commit, conserving the REST API quota.
 2. Tree-sitter splits Python, JavaScript, and TypeScript at top-level definitions where possible. Bounded line windows cover other files. Chroma stores embeddings with the commit, path, and line range.
 3. Chat and documentation retrieve matching chunks. The backend maps citations to the indexed commit and links the UI to the cited file.
 4. PR review runs against available patches. When AI is enabled, the backend includes retrieved repository context and accepts model findings only on added diff lines. PR reports stay in the workspace.

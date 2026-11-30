@@ -1,6 +1,5 @@
 """Read public GitHub snapshots and pull-request metadata without cloning code."""
 
-import base64
 import os
 import re
 from concurrent.futures import ThreadPoolExecutor
@@ -85,14 +84,23 @@ class GitHub:
         files.sort(key=lambda e: (not e["path"].lower().startswith("readme"), e["path"].count("/"), e["path"]))
 
         def download(entry):
-            blob = self.get(f"/repos/{name}/git/blobs/{entry['sha']}")
-            if blob.get("encoding") != "base64":
-                return None
-            binary = base64.b64decode(blob["content"])
-            if b"\x00" in binary:
+            path = entry["path"]
+            raw_url = f"https://raw.githubusercontent.com/{name}/{commit['sha']}/{quote(path, safe='/')}"
+            request = self.client.build_request("GET", raw_url)
+            request.headers.pop("Authorization", None)
+            request.headers.pop("X-GitHub-Api-Version", None)
+            request.headers["Accept"] = "*/*"
+            try:
+                response = self.client.send(request, follow_redirects=False)
+            except httpx.RequestError as exc:
+                raise GitHubError(502, "GitHub source files could not be reached. Try again.") from exc
+            if response.status_code != 200:
+                raise GitHubError(502, f"GitHub could not serve an indexed file (HTTP {response.status_code}).")
+            binary = response.content
+            if len(binary) > MAX_FILE_BYTES or b"\x00" in binary:
                 return None
             try:
-                return entry["path"], binary.decode("utf-8")
+                return path, binary.decode("utf-8")
             except UnicodeDecodeError:
                 return None
 
