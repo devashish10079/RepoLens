@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from .analysis import answer, architecture, review_pull, static_review
 from .chunking import Chunk
 from .demo import DEMO, PATCHES, PULLS
-from .github import GitHub, GitHubError
+from .github import GitHub, GitHubError, parse_repo
 from .store import Store
 
 logger = logging.getLogger("repolens")
@@ -21,6 +21,7 @@ logger = logging.getLogger("repolens")
 
 class Connect(BaseModel):
     repository: str = Field(min_length=1, max_length=220)
+    previous_snapshot_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{40}$")
 
 
 class Question(BaseModel):
@@ -76,9 +77,20 @@ def create_app(*, data_dir=None, mongo_url=None, github_session=None):
 
     @app.post("/api/repositories", status_code=201)
     def connect(body: Connect, request: Request):
-        with (github_session or GitHub.session)() as client:
-            repo = GitHub(client).snapshot(body.repository)
-        return metadata(request.app.state.store.save(repo))
+        store = request.app.state.store
+        try:
+            with (github_session or GitHub.session)() as client:
+                repo = GitHub(client).snapshot(body.repository)
+        except GitHubError as exc:
+            if exc.status != 429 or body.previous_snapshot_id is None:
+                raise
+            name = parse_repo(body.repository)
+            previous = store.get(body.previous_snapshot_id)
+            if (previous is None or previous["demo"] or previous["name"].lower() != name.lower()
+                    or store.embedder(previous)[0] != previous["embedding_provider"]):
+                raise
+            return JSONResponse(status_code=200, content={**metadata(previous), "refresh_deferred": True})
+        return metadata(store.save(repo))
 
     @app.get("/api/repositories/{identifier}")
     def get_repo(identifier: str, request: Request):

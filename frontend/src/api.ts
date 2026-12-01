@@ -9,6 +9,7 @@ export interface Repository {
   id: string; name: string; description: string; branch: string; sha: string
   url: string | null; files: FileEntry[]; chunks: number; truncated: boolean
   coverage?: Coverage
+  refresh_deferred?: boolean
   demo: boolean; generation: 'ai' | 'local'
 }
 export interface Source { path: string; start: number; end: number; url: string | null }
@@ -27,6 +28,12 @@ export interface Review {
 
 const base = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
 
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message)
+  }
+}
+
 export async function request<T>(path: string, options: { post?: boolean; body?: object; signal?: AbortSignal } = {}): Promise<T> {
   const { post, body, signal } = options
   let response: Response
@@ -43,7 +50,7 @@ export async function request<T>(path: string, options: { post?: boolean; body?:
   const value = await response.json().catch(() => null)
   if (!response.ok) {
     const message = typeof value?.detail === 'string' ? value.detail : `Request failed (HTTP ${response.status}).`
-    throw new Error(message)
+    throw new ApiError(message, response.status)
   }
   return value as T
 }

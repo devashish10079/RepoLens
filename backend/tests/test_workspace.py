@@ -83,8 +83,12 @@ def test_public_github_snapshot_and_pull_requests(tmp_path, monkeypatch):
                                  {"filename": "logo.png"}],
     }
 
+    rate_limited = False
+
     def serve(request):
         assert request.method == "GET"
+        if rate_limited:
+            return httpx.Response(403, headers={"X-RateLimit-Remaining": "0"})
         if request.url.host == "raw.githubusercontent.com":
             assert request.url.path == f"/acme/lens/{sha}/src/hello world.py"
             assert request.url.raw_path.endswith(b"hello%20world.py")
@@ -118,8 +122,18 @@ def test_public_github_snapshot_and_pull_requests(tmp_path, monkeypatch):
         report = client.post(f"{root}/pulls/3/review").json()
         assert report["reviewed_files"] == 1 and report["changed_files"] == 2
         assert report["findings"][0]["line"] == 3
+        rate_limited = True
+        reconnect = {"repository": "https://github.com/ACME/Lens.git", "previous_snapshot_id": snapshot["id"]}
+        saved = client.post("/api/repositories", json=reconnect)
+        assert saved.status_code == 200
+        assert saved.json() == {**snapshot, "refresh_deferred": True}
+        assert client.get(root).json() == snapshot
+        assert client.post("/api/repositories", json={**reconnect, "repository": "acme/other"}).status_code == 429
+        assert client.post("/api/repositories", json={**reconnect, "previous_snapshot_id": "0" * 40}).status_code == 429
+        rate_limited = False
+
         paths[repo]["private"] = True
-        assert client.post("/api/repositories", json={"repository": "acme/lens"}).status_code == 404
+        assert client.post("/api/repositories", json={**reconnect, "repository": "acme/lens"}).status_code == 404
 
 
 def test_rate_limit_is_reported(tmp_path, monkeypatch):

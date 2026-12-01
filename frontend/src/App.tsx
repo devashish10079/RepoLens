@@ -7,7 +7,7 @@ import {
   GitBranch, GitPullRequest, Github, Layers3, LayoutDashboard, Link2, LoaderCircle,
   MessageSquare, Network, Plus, Search, Send, Sparkles, UserRound, X,
 } from 'lucide-react'
-import { fileQuery, request } from './api'
+import { ApiError, fileQuery, request } from './api'
 import type { Answer, Diagram, Pull, Repository, Review, SkipReason, Source, SourceFile } from './api'
 import { Button } from './components/button'
 import { groupFiles, reviewCoverage } from './workspace'
@@ -56,7 +56,15 @@ function App() {
     if (!id) return
     const controller = new AbortController()
     request<Repository>(`/repositories/${id}`, { signal: controller.signal })
-      .then(setRepository).catch(() => { if (!controller.signal.aborted) localStorage.removeItem('repolens.snapshot') })
+      .then(saved => {
+        if (!controller.signal.aborted && localStorage.getItem('repolens.snapshot') === id) setRepository(saved)
+      })
+      .catch(err => {
+        if (!controller.signal.aborted && err instanceof ApiError && err.status === 404
+            && localStorage.getItem('repolens.snapshot') === id) {
+          localStorage.removeItem('repolens.snapshot')
+        }
+      })
     return () => controller.abort()
   }, [])
 
@@ -65,7 +73,11 @@ function App() {
     setBusy(true)
     try {
       const next = await request<Repository>(sample ? '/demo' : '/repositories', {
-        post: true, body: sample ? undefined : { repository: value.trim() },
+        post: true,
+        body: sample ? undefined : {
+          repository: value.trim(),
+          previous_snapshot_id: localStorage.getItem('repolens.snapshot'),
+        },
       })
       localStorage.setItem('repolens.snapshot', next.id)
       setRepository(next)
@@ -142,6 +154,9 @@ function Workspace({ repo, view, setView }: { repo: Repository; view: View; setV
   }
 
   return <>
+    {repo.refresh_deferred && <p className="info-strip" role="status">
+      GitHub rate-limited this refresh. You’re viewing the saved snapshot at commit {repo.sha.slice(0, 7)}.
+    </p>}
     {repo.truncated && <p className="info-strip">
       {repo.coverage?.tree_truncated ? 'GitHub returned an incomplete file tree. This index covers only the files GitHub listed.'
         : repo.coverage ? `This snapshot uses a ${repo.coverage.limit}-file budget. See Index coverage in Overview for exclusions.`

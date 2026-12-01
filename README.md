@@ -94,7 +94,7 @@ flowchart LR
 ### MVP limits
 
 - Public repositories and a single workspace deployment. Repository contents are read as data and never executed.
-- Up to 40 eligible text files per snapshot and up to 48 KB per file. Selection prioritizes entry points, source, and tests. The overview reports exclusions, example paths, and any incomplete GitHub tree. Reconnect to refresh the selection or index a newer default-branch commit.
+- Up to 40 eligible text files per snapshot and up to 48 KB per file. Selection prioritizes entry points, source, and tests. The overview reports exclusions, example paths, and any incomplete GitHub tree. Reconnect to refresh the selection or index a newer default-branch commit. If GitHub rate-limits a refresh, the browser can keep using its saved snapshot for the same repository and shows the commit it is displaying.
 - The PR list shows the first 30 open pull requests. Enter a PR number directly to review another PR. Static rules cover available patches in the first 100 changed files and contextual AI review covers up to eight patches. PRs can include binary or large files without patches.
 - Repository-wide Ruff and Bandit scans cover indexed Python files. Architecture edges represent observed Python imports. Findings and generated documentation need a maintainer’s judgment.
 
