@@ -8,7 +8,7 @@ import {
   MessageSquare, Network, Plus, Search, Send, Sparkles, UserRound, X,
 } from 'lucide-react'
 import { fileQuery, request } from './api'
-import type { Answer, Diagram, Pull, Repository, Review, Source, SourceFile } from './api'
+import type { Answer, Diagram, Pull, Repository, Review, SkipReason, Source, SourceFile } from './api'
 import { Button } from './components/button'
 import { groupFiles, reviewCoverage } from './workspace'
 
@@ -142,7 +142,11 @@ function Workspace({ repo, view, setView }: { repo: Repository; view: View; setV
   }
 
   return <>
-    {repo.truncated && <p className="info-strip">This snapshot is partial. RepoLens indexed the first 40 eligible files from the tree it received.</p>}
+    {repo.truncated && <p className="info-strip">
+      {repo.coverage?.tree_truncated ? 'GitHub returned an incomplete file tree. This index covers only the files GitHub listed.'
+        : repo.coverage ? `This snapshot uses a ${repo.coverage.limit}-file budget. See Index coverage in Overview for exclusions.`
+          : 'This snapshot is partial. Reconnect the repository to see index coverage.'}
+    </p>}
     {view === 'overview' && <Overview repo={repo} root={root} setView={setView} open={open} />}
     {view === 'explorer' && <Explorer repo={repo} root={root} selected={openFile} open={open} />}
     <div hidden={view !== 'chat'}><Chat repo={repo} root={root} open={open} /></div>
@@ -190,6 +194,7 @@ function Overview({ repo, root, setView, open }: { repo: Repository; root: strin
         <p>{label}</p><strong>{value}</strong><small>{detail}</small>
       </div>)}
     </div>
+    {repo.coverage && <IndexCoverage coverage={repo.coverage} />}
     <div className="overview-grid">
       <section className="panel architecture-panel"><div className="panel-heading"><div className="action-icon"><Network size={18} /></div><div><h2>Architecture</h2><p>Source groups and Python import dependencies</p></div></div>
         {error ? <Notice>{error}</Notice> : architecture ? <>
@@ -208,6 +213,33 @@ function Overview({ repo, root, setView, open }: { repo: Repository; root: strin
       </section>
     </div>
   </div>
+}
+
+const skipLabels: Record<SkipReason, string> = {
+  file_limit: 'Outside the file budget',
+  excluded: 'Unsupported file type or excluded path',
+  too_large: 'Over the 48 KB file limit',
+  non_regular: 'Symlink, submodule, or other non-regular file',
+  empty: 'Empty file',
+  unreadable: 'Binary or invalid UTF-8',
+}
+
+function IndexCoverage({ coverage }: { coverage: NonNullable<Repository['coverage']> }) {
+  const groups = (Object.keys(skipLabels) as SkipReason[]).flatMap(reason => {
+    const group = coverage.skipped[reason]
+    return group ? [{ label: skipLabels[reason], ...group }] : []
+  })
+  const skipped = groups.reduce((total, group) => total + group.count, 0)
+
+  return <details className="panel index-coverage">
+    <summary>Index coverage <span>{skipped} files skipped</span></summary>
+    <p>RepoLens prioritizes entry points, source files, and tests within a {coverage.limit}-file budget.</p>
+    {coverage.tree_truncated && <p>Counts cover only the files GitHub listed.</p>}
+    {groups.length > 0 && <dl>{groups.map(({ label, count, examples }) => <div key={label}>
+      <dt>{label} <strong>{count}</strong></dt>
+      <dd>{count > examples.length && 'Examples: '}{examples.join(', ')}</dd>
+    </div>)}</dl>}
+  </details>
 }
 
 function Explorer({ repo, root, selected, open }: { repo: Repository; root: string; selected: OpenFile; open: (path: string) => void }) {

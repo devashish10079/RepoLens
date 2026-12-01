@@ -1,7 +1,14 @@
 export interface FileEntry { path: string; lines: number }
+export type SkipReason = 'non_regular' | 'excluded' | 'too_large' | 'empty' | 'file_limit' | 'unreadable'
+export interface Coverage {
+  limit: number
+  tree_truncated: boolean
+  skipped: Partial<Record<SkipReason, { count: number; examples: string[] }>>
+}
 export interface Repository {
   id: string; name: string; description: string; branch: string; sha: string
   url: string | null; files: FileEntry[]; chunks: number; truncated: boolean
+  coverage?: Coverage
   demo: boolean; generation: 'ai' | 'local'
 }
 export interface Source { path: string; start: number; end: number; url: string | null }

@@ -259,3 +259,11 @@ input::placeholder { color: var(--muted); }
 .markdown ul { list-style-type: disc; }
 .markdown ol { list-style-type: decimal; }
 .markdown pre { overflow: auto; padding: 12px; background: var(--inset); border-radius: 8px; }
+
+.index-coverage { padding: 14px 16px; }
+.index-coverage summary { cursor: pointer; font-weight: 600; }
+.index-coverage summary span { margin-left: 8px; color: var(--muted); font-weight: 400; }
+.index-coverage p, .index-coverage dl { margin-top: 10px; color: var(--muted); }
+.index-coverage dl > div + div { margin-top: 8px; }
+.index-coverage dt strong { color: var(--ink); margin-left: 4px; }
+.index-coverage dd { overflow-wrap: anywhere; font: 12px/1.5 var(--mono); }

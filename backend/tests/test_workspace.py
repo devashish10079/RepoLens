@@ -4,7 +4,7 @@ from fastapi.testclient import TestClient
 
 from repolens.analysis import Answer, added_lines, generate
 from repolens.chunking import split
-from repolens.github import GitHubError, parse_repo
+from repolens.github import MAX_FILES, GitHubError, parse_repo, select_files
 from repolens.main import create_app
 
 
@@ -105,6 +105,12 @@ def test_public_github_snapshot_and_pull_requests(tmp_path, monkeypatch):
         assert connected.status_code == 201
         snapshot = connected.json()
         assert snapshot["files"] == [{"path": "src/hello world.py", "lines": 2}]
+        assert snapshot["coverage"] == {
+            "limit": MAX_FILES, "tree_truncated": False, "skipped": {
+                "excluded": {"count": 1, "examples": [".env.json"]},
+                "non_regular": {"count": 1, "examples": ["link.py"]},
+            },
+        }
         root = f"/api/repositories/{snapshot['id']}"
         answer = client.post(f"{root}/chat", json={"question": "Where is greet defined?"}).json()
         assert answer["sources"][0]["url"] == f"https://github.com/acme/lens/blob/{sha}/src/hello%20world.py#L1-L2"
@@ -168,3 +174,27 @@ def test_review_uses_only_added_line_anchors(monkeypatch):
     ])
     assert report["mode"] == "ai + static"
     assert [finding.line for finding in report["findings"]] == [5]
+
+
+def test_snapshot_budget_prioritizes_code_and_reports_exclusions():
+    def blob(path, size=10):
+        return {"path": path, "size": size, "type": "blob", "mode": "100644"}
+
+    entries = [blob(f"docs/note-{i:02}.md") for i in range(60)]
+    entries += [blob(f"src/components/module-{i:02}.ts") for i in range(70)]
+    entries += [blob("README.md"), blob("frontend/src/main.tsx"), blob("backend/tests/test_app.py"),
+                blob("src/big.py", 48_001), blob("empty.py", 0), blob("pnpm-lock.yaml")]
+    entries += [{"path": "docs", "type": "tree"}]
+    files, skipped = select_files(reversed(entries))
+
+    assert len(files) == MAX_FILES
+    assert files[:2] == ["README.md", "frontend/src/main.tsx"]
+    assert "backend/tests/test_app.py" in files
+    assert sum(path.startswith("src/components/") for path in files) > 20
+    assert 0 < sum(path.startswith("docs/") for path in files) < 10
+    assert skipped["file_limit"]["count"] == 93
+    assert len(skipped["file_limit"]["examples"]) == 4
+    assert skipped["too_large"]["examples"] == ["src/big.py"]
+    assert skipped["empty"]["examples"] == ["empty.py"]
+    assert skipped["excluded"]["examples"] == ["pnpm-lock.yaml"]
+    assert select_files(entries) == (files, skipped)

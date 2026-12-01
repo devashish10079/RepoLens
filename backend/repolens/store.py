@@ -59,7 +59,8 @@ class Store:
     def save(self, repo):
         with self.lock:
             provider, embedder = self.embedder(repo)
-            key = hashlib.sha256(f"v1:{repo['name'].lower()}:{repo['sha']}:{provider}".encode()).hexdigest()[:40]
+            version = "v2" if "coverage" in repo else "v1"
+            key = hashlib.sha256(f"{version}:{repo['name'].lower()}:{repo['sha']}:{provider}".encode()).hexdigest()[:40]
             if existing := self.get(key):
                 return existing
             chunks = [chunk for path, text in repo["files"].items() for chunk in split(path, text)]

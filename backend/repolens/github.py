@@ -2,6 +2,7 @@
 
 import os
 import re
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import PurePosixPath
 from urllib.parse import quote
@@ -15,6 +16,12 @@ EXTENSIONLESS = {"README", "LICENSE", "COPYING", "Makefile", "Dockerfile"}
 MAX_FILES = 40
 MAX_FILE_BYTES = 48_000
 MAX_PR_FILES = 100
+SOURCE_SUFFIXES = {".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".java", ".rb", ".sql"}
+ENTRY_FILES = {
+    "app.py", "main.py", "manage.py", "server.py", "app.ts", "index.ts", "main.ts", "main.tsx",
+    "app.js", "index.js", "main.js", "main.jsx", "server.js", "server.ts", "main.go", "main.rs",
+}
+TEST_FOLDERS = {"test", "tests", "__tests__", "spec", "specs"}
 
 
 class GitHubError(Exception):
@@ -38,9 +45,69 @@ def eligible(path: str) -> bool:
     parts = PurePosixPath(path)
     return (
         not any(part.lower() in IGNORED or part.lower().startswith(".env") for part in parts.parts)
-        and parts.name.lower() not in {"package-lock.json", "composer.lock"}
+        and parts.name.lower() not in {"package-lock.json", "pnpm-lock.yaml", "composer.lock"}
         and (parts.suffix.lower() in SUFFIXES or parts.name in EXTENSIONLESS)
     )
+
+
+def file_group(path: str) -> str:
+    parts = PurePosixPath(path.lower())
+    if parts.suffix in SOURCE_SUFFIXES:
+        if (TEST_FOLDERS.intersection(parts.parts[:-1]) or parts.name.startswith("test_")
+                or parts.stem.endswith(("_test", ".test", ".spec"))):
+            return "tests"
+        if len(parts.parts) <= 3 and parts.name in ENTRY_FILES:
+            return "entry"
+        return "source"
+    if len(parts.parts) == 1 and parts.stem == "readme":
+        return "entry"
+    return "other"
+
+
+def record_skip(skipped, reason, path):
+    bucket = skipped.setdefault(reason, {"count": 0, "examples": []})
+    bucket["count"] += 1
+    if len(bucket["examples"]) < 4:
+        bucket["examples"].append(path)
+
+
+def select_files(entries):
+    groups = {name: deque() for name in ("entry", "source", "tests", "other")}
+    skipped = {}
+    for entry in sorted(entries, key=lambda item: item["path"]):
+        path = entry["path"]
+        if entry["type"] == "tree":
+            continue
+        if entry["type"] != "blob" or entry["mode"] not in {"100644", "100755"}:
+            record_skip(skipped, "non_regular", path)
+        elif not eligible(path):
+            record_skip(skipped, "excluded", path)
+        elif entry.get("size", 0) > MAX_FILE_BYTES:
+            record_skip(skipped, "too_large", path)
+        elif not entry.get("size", 0):
+            record_skip(skipped, "empty", path)
+        else:
+            groups[file_group(path)].append(path)
+
+    entry_points = sorted(groups["entry"], key=lambda path: (
+        len(PurePosixPath(path).parts) != 1 or PurePosixPath(path).stem.lower() != "readme",
+        path.count("/"),
+        path,
+    ))
+    chosen = entry_points[:6]
+    groups["entry"] = deque(entry_points[6:])
+    # Keep giving tests and supporting files a turn when source files fill the tree.
+    turn_order = ("source", "source", "tests", "source", "entry", "other")
+    while len(chosen) < MAX_FILES and any(groups.values()):
+        for group in turn_order:
+            if len(chosen) == MAX_FILES:
+                break
+            if groups[group]:
+                chosen.append(groups[group].popleft())
+    for paths in groups.values():
+        for path in paths:
+            record_skip(skipped, "file_limit", path)
+    return chosen, skipped
 
 
 class GitHub:
@@ -76,15 +143,9 @@ class GitHub:
         name, branch = meta["full_name"], meta["default_branch"]
         commit = self.get(f"/repos/{name}/commits/{quote(branch, safe='')}")
         tree = self.get(f"/repos/{name}/git/trees/{commit['commit']['tree']['sha']}", recursive=1)
-        files = [
-            entry for entry in tree["tree"]
-            if entry["type"] == "blob" and entry["mode"] in {"100644", "100755"}
-            and 0 < entry.get("size", 0) <= MAX_FILE_BYTES and eligible(entry["path"])
-        ]
-        files.sort(key=lambda e: (not e["path"].lower().startswith("readme"), e["path"].count("/"), e["path"]))
+        chosen, skipped = select_files(tree["tree"])
 
-        def download(entry):
-            path = entry["path"]
+        def download(path):
             raw_url = f"https://raw.githubusercontent.com/{name}/{commit['sha']}/{quote(path, safe='/')}"
             request = self.client.build_request("GET", raw_url)
             request.headers.pop("Authorization", None)
@@ -100,16 +161,23 @@ class GitHub:
             if len(binary) > MAX_FILE_BYTES or b"\x00" in binary:
                 return None
             try:
-                return path, binary.decode("utf-8")
+                return binary.decode("utf-8")
             except UnicodeDecodeError:
                 return None
 
+        documents = {}
         with ThreadPoolExecutor(max_workers=4) as pool:
-            documents = dict(item for item in pool.map(download, files[:MAX_FILES]) if item)
+            for path, downloaded in zip(chosen, pool.map(download, chosen)):
+                if downloaded is None:
+                    record_skip(skipped, "unreadable", path)
+                else:
+                    documents[path] = downloaded
+        coverage = {"limit": MAX_FILES, "tree_truncated": tree.get("truncated", False), "skipped": skipped}
         return {
             "name": name, "description": meta.get("description") or "", "branch": branch,
             "sha": commit["sha"], "url": f"https://github.com/{name}", "files": documents,
-            "truncated": tree.get("truncated", False) or len(files) > MAX_FILES,
+            "coverage": coverage,
+            "truncated": coverage["tree_truncated"] or "file_limit" in skipped,
             "demo": False,
         }
 
