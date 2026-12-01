@@ -4,6 +4,7 @@ import argparse
 import os
 import re
 from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -89,6 +90,21 @@ def main():
             if runs.count():
                 runs.first.click()
                 expect(page.get_by_text(re.compile(r"[0-9]+ of [0-9]+ changed files"))).to_be_visible(timeout=45_000)
+
+        url = urlsplit(args.url)
+        params = dict(parse_qsl(url.query))
+        params.update(demo="1", view="review")
+        demo_url = url._replace(query=urlencode(params)).geturl()
+        saved_id = page.evaluate("localStorage.getItem('repolens.snapshot')")
+        page.goto(demo_url)
+        expect(page.get_by_role("heading", name="Pull request review")).to_be_visible(timeout=30_000)
+        expect(page.get_by_role("button", name="Run review")).to_be_visible()
+        assert page.evaluate("localStorage.getItem('repolens.snapshot')") == saved_id
+
+        fresh = browser.new_page()
+        fresh.goto(demo_url)
+        expect(fresh.get_by_role("heading", name="Pull request review")).to_be_visible(timeout=30_000)
+        assert fresh.evaluate("localStorage.getItem('repolens.snapshot')") is None
 
         assert not page_errors, page_errors
         print("Chromium smoke checks passed")

@@ -2,6 +2,8 @@
 
 Explore public GitHub repositories, ask questions grounded in source code, and review pull requests from one read-only workspace.
 
+**[Try the live Atlas API demo](https://repolens-beta-two.vercel.app/?demo=1)** · [Open the sample PR review](https://repolens-beta-two.vercel.app/?demo=1&view=review)
+
 ![RepoLens overview with an indexed sample repository and its architecture diagram](docs/screenshots/overview.jpg)
 
 ## What you can do

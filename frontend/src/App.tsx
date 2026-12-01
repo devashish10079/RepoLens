@@ -43,18 +43,33 @@ function Loading({ children = 'Loading…' }: { children?: ReactNode }) {
   return <p className="loading" role="status"><LoaderCircle size={16} className="spin" />{children}</p>
 }
 
+function isDemoLink() {
+  return new URLSearchParams(window.location.search).get('demo') === '1'
+}
+
 function App() {
   const [repository, setRepository] = useState<Repository | null>(null)
   const [value, setValue] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState(isDemoLink)
   const [connectOpen, setConnectOpen] = useState(false)
   const [error, setError] = useState('')
-  const [view, setView] = useState<View>('overview')
+  const [view, setView] = useState<View>(() => {
+    const requested = new URLSearchParams(window.location.search).get('view')
+    return (isDemoLink() && views.find(item => item.key === requested)?.key) || 'overview'
+  })
 
   useEffect(() => {
+    const controller = new AbortController()
+    if (isDemoLink()) {
+      request<Repository>('/demo', { post: true, signal: controller.signal })
+        .then(sample => { if (!controller.signal.aborted) setRepository(sample) })
+        .catch(err => { if (!controller.signal.aborted) setError(errorText(err)) })
+        .finally(() => { if (!controller.signal.aborted) setBusy(false) })
+      return () => controller.abort()
+    }
+
     const id = localStorage.getItem('repolens.snapshot')
     if (!id) return
-    const controller = new AbortController()
     request<Repository>(`/repositories/${id}`, { signal: controller.signal })
       .then(saved => {
         if (!controller.signal.aborted && localStorage.getItem('repolens.snapshot') === id) setRepository(saved)
@@ -79,7 +94,13 @@ function App() {
           previous_snapshot_id: localStorage.getItem('repolens.snapshot'),
         },
       })
-      localStorage.setItem('repolens.snapshot', next.id)
+      if (!sample || !isDemoLink()) localStorage.setItem('repolens.snapshot', next.id)
+      if (!sample && isDemoLink()) {
+        const url = new URL(window.location.href)
+        url.searchParams.delete('demo')
+        url.searchParams.delete('view')
+        window.history.replaceState(window.history.state, '', url)
+      }
       setRepository(next)
       setView('overview')
       setConnectOpen(false)
